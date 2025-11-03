@@ -1,0 +1,1269 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Pac-Man IA Avanzada (Muros Retro)</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap');
+
+        /* Estilo base de la aplicación */
+        body {
+            background-color: #000000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            min-height: 100vh;
+            font-family: 'Press Start 2P', cursive;
+            color: #fff;
+            padding: 10px;
+        }
+
+        /* Contenedor principal de la pantalla del juego */
+        #game-screen-container {
+            border: 8px solid #333;
+            box-shadow: 0 0 50px rgba(0, 0, 0, 0.9);
+            background-color: #000000;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            margin-bottom: 20px;
+            width: 100%;
+            max-width: 848px; /* Ancho basado en 35*24 TILE_SIZE */
+        }
+
+        /* Panel superior de información (HIGH SCORE, SCORE) */
+        .top-info-panel {
+            width: 100%;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            padding: 10px 15px 5px;
+            font-size: 10px;
+            color: #fff;
+        }
+
+        .top-info-panel span {
+            color: #FFCC00; /* Amarillo/Oro para la puntuación */
+        }
+
+        /* Contenedor del Canvas */
+        #game-container {
+            border: 2px solid #0000ff;
+            box-shadow: 0 0 15px rgba(0, 0, 255, 0.4);
+            background-color: #000000;
+            display: inline-block;
+        }
+
+        canvas {
+            display: block;
+            background-color: #000000;
+        }
+
+        /* Panel inferior (VIDAS) */
+        .bottom-info-panel {
+            width: 100%;
+            display: flex;
+            justify-content: flex-start;
+            align-items: center;
+            padding: 5px 15px 10px;
+            min-height: 30px;
+        }
+
+        .pacman-life-icon {
+            width: 16px;
+            height: 16px;
+            background-color: #FFD700;
+            border-radius: 50%;
+            margin-right: 4px;
+            position: relative;
+            /* Simula la boca */
+            clip-path: polygon(100% 0, 100% 100%, 0% 100%, 0% 0, 50% 50%);
+            transform: scaleX(-1); /* Boca mirando a la izquierda */
+        }
+        
+        .ai-mode-status {
+            font-size: 10px;
+            padding: 4px 8px;
+            border-radius: 4px;
+            margin-top: 10px;
+            font-weight: bold;
+            transition: all 0.3s ease;
+        }
+    </style>
+</head>
+<body>
+
+    <h1 class="text-xl md:text-2xl mb-4 text-yellow-500 text-center uppercase">Pac-Man IA Avanzada (Mapa Vertical)</h1>
+
+    <div id="game-screen-container">
+        <div class="top-info-panel">
+            <div class="flex flex-col items-start">
+                <span>PUNTUACIÓN MÁX.</span>
+                <span id="high-score-display">00000</span>
+            </div>
+            <div class="flex flex-col items-end">
+                <span>PUNTUACIÓN</span>
+                <span id="score-display">00000</span>
+            </div>
+        </div>
+
+        <div id="game-container">
+            <canvas id="game-canvas"></canvas>
+        </div>
+
+        <div class="bottom-info-panel" id="lives-display">
+            
+
+</div>
+        <div id="ai-mode-display" class="ai-mode-status bg-gray-700 text-gray-300">
+             Modo IA: Esperando
+        </div>
+        <div id="ghost-mode-display" class="ai-mode-status bg-purple-900 text-purple-300">
+             Fantasmas: Esperando
+        </div>
+
+    </div>
+
+    <div class="flex space-x-4 mt-6">
+        <button id="start-button" onclick="startGame()" class="px-6 py-2 bg-yellow-500 hover:bg-yellow-600 text-black font-bold rounded shadow-xl transition duration-150">
+            Iniciar Juego
+        </button>
+        <button id="pause-button" onclick="togglePause()" class="px-6 py-2 bg-blue-500 hover:bg-blue-600 text-white font-bold rounded shadow-xl transition duration-150">
+            Pausar
+        </button>
+    </div>
+
+    <div class="mt-4 text-xs text-green-400" id="message-display">
+        Presiona INICIAR para comenzar.
+    </div>
+
+
+    <script>
+        // Declaración de variables globales para el entorno de Canvas
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+
+        // Referencias de UI
+        const scoreDisplay = document.getElementById('score-display');
+        const highScoreDisplay = document.getElementById('high-score-display');
+        const livesDisplay = document.getElementById('lives-display');
+        const messageDisplay = document.getElementById('message-display');
+        const pauseButton = document.getElementById('pause-button');
+        const aiModeDisplay = document.getElementById('ai-mode-display');
+        const ghostModeDisplay = document.getElementById('ghost-mode-display');
+
+        // Configuración del juego
+        const TILE_SIZE = 24;
+        const GRID_WIDTH = 35; // Mantenemos el ancho
+        const GRID_HEIGHT = 33; // AUMENTAMOS LA ALTURA DEL MAPA
+        const PAC_SPEED = 2.2;
+        const GHOST_SPEED = 1.7;
+        const FRIGHTENED_DURATION = 8000; // 8 segundos
+        const THREAT_DISTANCE = 8; // Distancia en tiles para que Pac-Man active la evasión
+        const HUNT_DISTANCE = 12; // Distancia en tiles para que Pac-Man priorice cazar
+
+        // Colores y Constantes
+        const WALL_COLOR = '#0000FF'; // Azul clásico para las paredes
+        const PELLET_COLOR = '#FFFFFF';
+        const POWER_COLOR = '#FFCC00';
+        const PAC_COLOR = '#FFD700';
+        const FRIGHTENED_COLOR = '#0000FF'; // Azul comestible
+        const GHOST_COLORS = ['#FF0000', '#FFB8FF', '#00FFFF', '#FFB852']; // Red, Pink, Cyan, Orange
+
+        // --- MAPA GRANDE Y ALTO (35x33) ---
+        // 0: Vacío, 1: Muro, 2: Pellet, 3: Power Pill, 4: Entrada Casa Fantasmas, 5: Casa Fantasmas
+        const MAP = [
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1],
+            [1,3,2,2,2,2,1,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,3,1],
+            [1,2,1,1,2,1,1,2,1,1,1,1,1,1,1,2,1,2,1,1,1,1,1,1,1,2,1,1,2,1,1,1,2,2,1],
+            [1,2,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,1],
+            [1,2,2,2,2,1,1,2,1,2,1,1,1,1,1,2,1,1,1,1,1,1,1,1,2,1,1,1,2,1,1,1,2,2,1],
+            [1,1,1,1,2,1,1,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,1,1,2,1,1],
+            [1,2,2,2,2,2,2,2,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,2,2,2,2,1],
+            [1,2,1,1,1,1,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,1,1,2,1],
+            [1,2,1,2,2,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,2,2,2,1],
+            [0,2,1,2,1,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,1,2,1,2,0],
+            [1,2,2,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,2,2,1],
+            [1,2,1,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,1,2,1],
+            [1,2,1,1,1,2,1,1,1,2,1,2,1,1,1,2,1,1,1,2,1,1,1,2,1,2,1,1,1,1,1,1,1,2,1],
+            [1,2,2,2,2,2,2,2,1,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,1,2,2,2,2,2,2,2,1],
+            [1,1,1,1,1,2,1,2,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,2,1,2,1,1,1,1,1,1,1],
+            [1,2,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,2,2,1],
+            [1,2,1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,2,1,2,1],
+            [1,2,1,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,2,2,1,2,1],
+            [1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,2,1],
+            [1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+            [1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,1,1],
+            [1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+            [1,2,1,1,1,1,1,1,1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1,1,1,2,1],
+            [1,2,1,2,2,2,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,1,2,2,2,1],
+            [1,2,1,2,1,1,1,2,1,1,1,1,1,1,1,1,1,4,1,1,1,1,1,1,1,1,1,2,1,2,1,2,1,2,1],
+            [1,2,2,2,1,2,2,2,1,5,5,5,5,5,1,2,2,2,2,2,2,1,5,5,5,5,5,1,2,2,2,2,1,2,1],
+            [1,1,1,2,1,2,1,1,1,5,5,5,5,5,1,2,1,1,1,1,1,1,5,5,5,5,5,1,1,2,1,1,1,2,1],
+            [0,2,2,2,2,2,1,2,1,5,5,5,5,5,1,2,1,2,2,2,2,1,5,5,5,5,5,1,2,2,2,2,2,2,0],
+            [1,2,1,1,1,1,1,2,1,1,1,1,1,1,1,2,1,2,1,1,2,1,1,1,1,1,1,1,2,1,1,1,1,2,1],
+            [1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,1],
+            [1,2,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,2,1],
+            [1,3,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,2,3,1],
+            [1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1,1]
+        ];
+        
+        // Estado del juego
+        let score = 0;
+        let highScore = 0;
+        let lives = 3;
+        let map = JSON.parse(JSON.stringify(MAP)); // Copia mutable del mapa
+        let allPellets = 0;
+        let pelletsEaten = 0;
+        let gameState = 'STOPPED'; // STOPPED, READY, PLAYING, GAME_OVER, PAUSED
+        let animationFrameId;
+
+        // Entidades
+        let pacman;
+        let ghosts = [];
+        let frightenedTimer = 0;
+        let ghostMode = 'SCATTER'; // SCATTER, CHASE
+        let ghostModeTimer = 0;
+        const GHOST_MODE_TIMES = [
+            { mode: 'SCATTER', duration: 7000 },
+            { mode: 'CHASE', duration: 20000 },
+            { mode: 'SCATTER', duration: 7000 },
+            { mode: 'CHASE', duration: 20000 },
+            { mode: 'SCATTER', duration: 5000 },
+            { mode: 'CHASE', duration: 20000 },
+            { mode: 'SCATTER', duration: 5000 },
+            { mode: 'CHASE', duration: Infinity }, // Chase indefinido al final
+        ];
+        let currentModeIndex = 0;
+        let ghostEatenBonus = 200; // Puntuación inicial por comer fantasma
+
+        // Ajustar el tamaño del canvas
+        canvas.width = GRID_WIDTH * TILE_SIZE;
+        canvas.height = GRID_HEIGHT * TILE_SIZE;
+
+        // --- CLASE BASE DE ENTIDAD ---
+        class Entity {
+            constructor(x, y, color, speed) {
+                this.gridX = x;
+                this.gridY = y;
+                // Posición sub-celda para movimiento fluido
+                this.x = x * TILE_SIZE + TILE_SIZE / 2;
+                this.y = y * TILE_SIZE + TILE_SIZE / 2;
+                this.color = color;
+                this.speed = speed;
+                this.direction = { dx: 0, dy: 0 };
+                this.nextDirection = { dx: 0, dy: 0 };
+                this.isMoving = false;
+            }
+
+            move() {
+                const step = this.speed;
+
+                // Comprueba si está centrado en una baldosa (con una tolerancia basada en la velocidad)
+                const isCentered = (Math.abs(this.x - (this.gridX * TILE_SIZE + TILE_SIZE / 2)) < step) &&
+                                   (Math.abs(this.y - (this.gridY * TILE_SIZE + TILE_SIZE / 2)) < step);
+
+                if (isCentered) {
+                    this.x = this.gridX * TILE_SIZE + TIL
+                    E_SIZE / 2;
+                    this.y = this.gridY * TILE_SIZE + TILE_SIZE / 2;
+
+                    // 1. Intenta la próxima dirección si es válida
+                    let newGridX_Next = this.gridX + this.nextDirection.dx;
+                    let newGridY_Next = this.gridY + this.nextDirection.dy;
+
+                    if (this.isValidMove(newGridX_Next, newGridY_Next)) {
+                        this.direction = this.nextDirection;
+                        // Forzamos a que solo mire en la dirección actual
+                        this.nextDirection = this.direction;
+                    } else if (!this.isValidMove(this.gridX + this.direction.dx, this.gridY + this.direction.dy)) {
+                        // 2. Si la dirección actual choca con un muro, detente
+                        this.direction = { dx: 0, dy: 0 };
+                    }
+
+                    // 3. Actualiza la posición de la cuadrícula si se mueve
+                    this.gridX += this.direction.dx;
+                    this.gridY += this.direction.dy;
+                }
+
+                // 4. Mueve la entidad con suavidad
+                this.x += this.direction.dx * step;
+                this.y += this.direction.dy * step;
+                this.isMoving = (this.direction.dx !== 0 || this.direction.dy !== 0);
+
+                // 5. Manejo de túnel (horizontal)
+                if (this.gridX < 0) {
+                    this.gridX = GRID_WIDTH - 1;
+                    this.x = this.gridX * TILE_SIZE + TILE_SIZE / 2;
+                }
+                if (this.gridX >= GRID_WIDTH) {
+                    this.gridX = 0;
+                    this.x = this.gridX * TILE_SIZE + TILE_SIZE / 2;
+                }
+            }
+
+            isValidMove(x, y) {
+                 if (y < 0 || y >= GRID_HEIGHT) return false;
+                 
+                 // Manejo del túnel en la validación
+                 let resolvedX = x;
+                 if (resolvedX < 0) resolvedX = GRID_WIDTH - 1;
+                 if (resolvedX >= GRID_WIDTH) resolvedX = 0;
+
+                 const tile = map[y][resolvedX];
+
+                 if (tile === 1) return false; // Muro
+
+                 // Fantasmas NO pueden entrar en la casa (5) a menos que estén 'EATEN' o saliendo
+                 if (this instanceof Ghost && this.mode !== 'EATEN' && tile === 5) return false;
+                 
+                 // Pacman NO puede entrar en la casa (5)
+                 if (this instanceof PacMan && tile === 5) return false;
+
+                 return true;
+            }
+        }
+
+        // --- CLASE PAC-MAN ---
+        class PacMan extends Entity {
+            constructor(x, y) {
+                super(x, y, PAC_COLOR, PAC_SPEED);
+                this.rotation = 0;
+                this.nextDirection = { dx: 1, dy: 0 };
+                this.aiMode = 'Esperando';
+            }
+
+            getDirectionFromPath(currentTile, path) {
+                if (path && path.length > 1) {
+                    const nextStep = path[1];
+                    return {
+                        dx: nextStep.x - currentTile.x,
+                        dy: nextStep.y - currentTile.y
+                    };
+                }
+                return { dx: 0, dy: 0 };
+            }
+
+            // Lógica de IA para Pac-Man (Prioriza Evasión, luego Caza/Búsqueda de Puntos)
+            aiMove() {
+                const currentTile = { x: this.gridX, y: this.gridY };
+                const neighbors = getPossibleDirections(currentTile);
+                
+                // Solo toma decisiones en intersecciones o si está quieto
+                const isAtDecisionPoint = (neighbors.length > 2) || (this.direction.dx === 0 && this.direction.dy === 0);
+
+                if (!isAtDecisionPoint && this.isMoving) return;
+
+                // 1. FILTRAR FANTASMAS PELIGROSOS
+                // Peligroso: CHASE, SCATTER. Ignorado: FRIGHTENED, EATEN.
+                const dangerousGhosts = ghosts.filter(g => g.isDangerous());
+                const edibleGhosts = ghosts.filter(g => g.isEdible && g.mode !== 'EATEN');
+
+                // --- 1. PRIORITY: EVASION ---
+                const closestDangerousGhost = findClosestEntity(currentTile, dangerousGhosts);
+
+                if (closestDangerousGhost && closestDangerousGhost.pathLength <= THREAT_DISTANCE) {
+                    // MODO: EVASIÓN
+                    this.aiMode = `¡HUYENDO! (${closestDangerousGhost.entity.name})`;
+                    this.nextDirection = this.chooseEscapeDirection(currentTile, closestDangerousGhost.entity);
+                    return;
+                }
+
+                // --- 2. PRIORITY: STRATEGIC HUNTING / PELLET COLLECTION ---
+                if (Date.now() < frightenedTimer && edibleGhosts.length > 0) {
+                    const closestEdibleGhost = findClosestEntity(currentTile, edibleGhosts);
+                    
+                    // Estrategia de Caza: Si el fantasma es alcanzable rápidamente (HUNT_DISTANCE)
+                    if (closestEdibleGhost && closestEdibleGhost.pathLength <= HUNT_DISTANCE) {
+                        this.aiMode = `CAZA ESTRATÉGICA (Fantasma Comestible)`;
+                        this.nextDirection = this.getDirectionFromPath(currentTile, closestEdibleGhost.path);
+                        return;
+                    }
+                }
+                
+                // --- 3. PRIORITY: PELLET COLLECTION (Targeted Search) ---
+                
+                // Buscar Power Pills (3)
+                let closestPowerPill = findClosestPelletPath(currentTile, 3);
+                if (closestPowerPill) {
+                    this.aiMode = `BÚSQUEDA (Píldora de Poder)`;
+                    this.nextDirection = this.getDirectionFromPath(currentTile, closestPowerPill.path);
+                    return;
+                }
+
+                // Buscar regular Pellets (2)
+                let closestPellet = findClosestPelletPath(currentTile, 2);
+                if (closestPellet) {
+                    this.aiMode = `BÚSQUEDA (Pellet)`;
+                    this.nextDirection = this.getDirectionFromPath(currentTile, closestPellet.path);
+                    return;
+                }
+
+                // Fallback: Si no hay objetivos, muévete al azar si no estás moviéndote
+                this.aiMode = 'Movimiento Aleatorio';
+                if (!this.isMoving) {
+                    const validDirs = getValidDirections(currentTile);
+                    if (validDirs.length > 0) {
+                        this.nextDirection = validDirs[Math.floor(Math.random() * validDirs.length)];
+                    }
+                }
+            }
+
+            // Elige la dirección que lo aleja más del fantasma
+            chooseEscapeDirection(currentTile, dangerousGhost) {
+                const availableDirections = getValidDirections(currentTile);
+                let bestDir = this.direction;
+                let maxDistance = -Infinity;
+                const ghostPos = { x: dangerousGhost.gridX, y: dangerousGhost.gridY };
+
+                for (const dir of availableDirections) {
+                    const nextTile = { x: currentTile.x + dir.dx, y: currentTile.y + dir.dy };
+
+                    // Evita retroceder si no es absolutamente necesario
+                    if (dir.dx === -this.direction.dx && dir.dy === -this.direction.dy && availableDirections.length > 1) {
+                        // Penalización leve por retroceder
+                        if (maxDistance === -Infinity) maxDistance = distance(currentTile, ghostPos) - 1;
+                        continue;
+                    }
+
+                    const distToGhost = distance(nextTile, ghostPos);
+                    if (distToGhost > maxDistance) {
+                        maxDistance = distToGhost;
+                        bestDir = dir;
+                    }
+                }
+                return bestDir;
+            }
+
+            update() {
+                // La IA se ejecuta solo cuando está centrado en una cuadrícula
+                const centerDistX = Math.abs(this.x - (this.gridX * TILE_SIZE + TILE_SIZE / 2));
+                const centerDistY = Math.abs(this.y - (this.gridY * TILE_SIZE + TILE_SIZE / 2));
+
+                if (centerDistX < this.speed && centerDistY < this.speed) {
+                    this.x = this.gridX * TILE_SIZE + TILE_SIZE / 2;
+                    this.y = this.gridY * TILE_SIZE + TILE_SIZE / 2;
+                    this.aiMove();
+                }
+
+                this.move();
+                this.handleCollisions();
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+
+                // Determinar la rotación basado en la dirección actual (para la boca)
+                if (this.direction.dx === 1) this.rotation = 0;
+                else if (this.direction.dx === -1) this.rotation = Math.PI;
+                else if (this.direction.dy === -1) this.rotation = -Math.PI / 2;
+                else if (this.direction.dy === 1) this.rotation = Math.PI / 2;
+
+                ctx.rotate(this.rotation);
+
+                // Animación de la boca (solo si se está moviendo)
+                let mouthAngle = 0;
+                if (this.isMoving) {
+                    const mouthOpen = Math.abs(Math.sin(Date.now() * 0.015)); // Movimiento más rápido para la boca
+                    mouthAngle = mouthOpen * Math.PI / 6;
+                } else {
+                    mouthAngle = 0.05; // Boca casi cerrada cuando está quieto
+                }
+
+
+                ctx.fillStyle = this.color;
+                ctx.beginPath();
+                // Dibujar el cuerpo circular con la boca abierta
+                ctx.arc(0, 0, TILE_SIZE / 2 - 2, mouthAngle, 2 * Math.PI - mouthAngle);
+                ctx.lineTo(0, 0);
+                ctx.fill();
+
+                ctx.restore();
+            }
+
+            handleCollisions() {
+                // Colisión con Pellets
+                if (map[this.gridY] && map[this.gridY][this.gridX] === 2) {
+                    map[this.gridY][this.gridX] = 0;
+                    score += 10;
+                    pelletsEaten++;
+                }
+
+                // Colisión con Píldoras de Poder
+                if (map[this.gridY] && map[this.gridY][this.gridX] === 3) {
+                    map[this.gridY][this.gridX] = 0;
+                    score += 50;
+                    frightenedTimer = Date.now() + FRIGHTENED_DURATION;
+                    ghosts.forEach(g => g.setFrightened());
+                    ghostEatenBonus = 200; // Resetear la puntuación del bono
+                    pelletsEaten++;
+                }
+
+                // Comprobar si quedan pellets (para reiniciar el mapa)
+                if (allPellets > 0 && pelletsEaten >= allPellets) {
+                    alertCustom('¡Mapa Limpio! Nivel Completado.', 2000, '#00FF00');
+                    // Reiniciar el juego después de un momento
+                    setTimeout(() => initGame(false), 2000);
+                }
+            }
+        }
+
+        // --- CLASE FANTASMA ---
+        const HOUSE_TARGET = { x: 17, y: 24 }; // Coordenada central de la casa (Ajustada para el mapa más grande)
+        
+        class Ghost extends Entity {
+            constructor(x, y, color, speed, name, scatterTarget) {
+                super(x, y, color, speed);
+                this.initialGridX = x;
+                this.initialGridY = y;
+                this.name = name;
+                this.scatterTarget = scatterTarget; // Esquina a la que se dirige en modo SCATTER
+                this.isEdible = false;
+                this.frightenedStartTime = 0;
+                this.mode = 'SCATTER'; // SCATTER, CHASE, FRIGHTENED, EATEN
+                this.isDangerous = () => this.mode === 'CHASE' || this.mode === 'SCATTER';
+            }
+
+            setFrightened() {
+                this.isEdible = true;
+                this.frightenedStartTime = Date.now();
+                this.mode = 'FRIGHTENED';
+            }
+
+            reset() {
+                this.gridX = this.initialGridX;
+                this.gridY = this.initialGridY;
+                this.x = this.gridX * TILE_SIZE + TILE_SIZE / 2;
+                this.y = this.gridY * TILE_SIZE + TILE_SIZE / 2;
+                this.direction = { dx: 0, dy: 0 };
+                this.nextDirection = { dx: 0, dy: 0 };
+                this.isEdible = false;
+                this.mode = ghostMode; // Vuelve al modo global (CHASE o SCATTER)
+                this.frightenedStartTime = 0;
+            }
+
+            aiMove() {
+                const currentTile = { x: this.gridX, y: this.gridY };
+                let targetTile;
+                let availableDirections = getValidDirections(currentTile);
+
+                // 1. MANEJO DE ESTADOS
+                if (this.mode === 'EATEN') {
+                    targetTile = HOUSE_TARGET;
+                    this.speed = PAC_SPEED * 1.5; // Ojos van rápido
+                    this.nextDirection = this.chooseNextDirection(currentTile, targetTile);
+                    if (distance(currentTile, targetTile) < 2) {
+                        // Al llegar a la casa, reaparece
+                        this.mode = ghostMode; // Vuelve al modo global
+                        this.speed = GHOST_SPEED; 
+                        this.isEdible = false;
+                    }
+                    return;
+                }
+
+                if (this.mode === 'FRIGHTENED') {
+                    this.speed = GHOST_SPEED / 2; // Fantasma lento
+                    // 30% de chance de moverse al azar en intersecciones para hacerlo impredecible
+                    if (availableDirections.length > 2 && Math.random() < 0.3) {
+                        const randomDir = availableDirections[Math.floor(Math.random() * availableDirections.length)];
+                        this.nextDirection = randomDir;
+                        return;
+                    }
+                    // Si no es aleatorio, elige la dirección que lo aleja más de Pac-Man
+                    this.nextDirection = this.chooseEscapeDirection(currentTile, pacman);
+                    return;
+                }
+                
+                // Si el tiempo de asustado terminó, vuelve a la velocidad y modo normal
+                if (Date.now() > frightenedTimer && this.mode === 'FRIGHTENED') {
+                    this.mode = ghostMode;
+                    this.isEdible = false;
+                    this.speed = GHOST_SPEED;
+                }
+                
+                // 2. OBJETIVOS DE PERSECUSIÓN/DISPERSIÓN
+                if (this.mode === 'CHASE') {
+                    targetTile = { x: pacman.gridX, y: pacman.gridY };
+                } else if (this.mode === 'SCATTER') {
+                    targetTile = this.scatterTarget;
+                }
+                
+                this.speed = this.initialSpeed || GHOST_SPEED; // Usa la velocidad inicial o la predeterminada
+                this.nextDirection = this.chooseNextDirection(currentTile, targetTile);
+            }
+
+            // Elige la dirección que lo aleja más del fantasma
+            chooseEscapeDirection(currentTile, chaser) {
+                const availableDirections = getValidDirections(currentTile);
+                let bestDir = this.direction;
+                let maxDistance = -Infinity;
+                const chaserPos = { x: chaser.gridX, y: chaser.gridY };
+
+                for (const dir of availableDirections) {
+                    const nextTile = { x: currentTile.x + dir.dx, y: currentTile.y + dir.dy };
+
+                    // Evita retroceder (solo en CHASE/SCATTER), pero en FRIGHTENED se prefiere a veces
+                    if (dir.dx === -this.direction.dx && dir.dy === -this.direction.dy && this.mode !== 'FRIGHTENED') continue;
+
+                    const distToChaser = distance(nextTile, chaserPos);
+                    if (distToChaser > maxDistance) {
+                        maxDistance = distToChaser;
+                        bestDir = dir;
+                    }
+                }
+                return bestDir;
+            }
+            
+            // Encuentra el mejor camino hacia el objetivo (usando BFS)
+            chooseNextDirection(currentTile, targetTile) {
+                const path = bfs(currentTile, targetTile, this.direction);
+                if (path && path.length > 1) {
+                    const nextStep = path[1];
+                    return { dx: nextStep.x - currentTile.x, dy: nextStep.y - currentTile.y };
+                }
+                return { dx: 0, dy: 0 };
+            }
+
+            update() {
+                // Solo toma decisiones cuando está centrado en la cuadrícula
+                const centerDistX = Math.abs(this.x - (this.gridX * TILE_SIZE + TILE_SIZE / 2));
+                const centerDistY = Math.abs(this.y - (this.gridY * TILE_SIZE + TILE_SIZE / 2));
+
+                if (centerDistX < this.speed && centerDistY < this.speed) {
+                    this.x = this.gridX * TILE_SIZE + TILE_SIZE / 2;
+                    this.y = this.gridY * TILE_SIZE + TILE_SIZE / 2;
+                    this.aiMove();
+                }
+
+                this.move();
+            }
+
+            draw() {
+                ctx.save();
+                ctx.translate(this.x, this.y);
+
+                let bodyColor = this.color;
+                if (this.mode === 'FRIGHTENED') {
+                    // Parpadeo de advertencia
+                    if (Date.now() - this.frightenedStartTime > FRIGHTENED_DURATION - 2000 && Date.now() % 500 < 250) {
+                        bodyColor = '#FFFFFF';
+                    } else {
+                        bodyColor = FRIGHTENED_COLOR;
+                    }
+                }
+
+                // Dibuja los OJOS (modo EATEN - solo ojos)
+                if (this.mode === 'EATEN') {
+                    this.drawEyes(true);
+                } else {
+                    // Dibuja el cuerpo y pies
+                    ctx.fillStyle = bodyColor;
+                    ctx.beginPath();
+                    // Parte superior (círculo)
+                    ctx.arc(0, 0, TILE_SIZE / 2, Math.PI, 0, false);
+                    // Parte inferior (rectángulo)
+                    ctx.rect(-TILE_SIZE / 2, 0, TILE_SIZE, TILE_SIZE / 2);
+                    ctx.fill();
+
+                    // Pies (dientes/picos)
+                    ctx.beginPath();
+                    for (let i = -2; i <= 2; i++) {
+                        const base = i * TILE_SIZE / 5;
+                        const top = (i * TILE_SIZE / 5) + TILE_SIZE / 10;
+                        
+                        ctx.moveTo(base, TILE_SIZE / 2);
+                        ctx.lineTo(top, TILE_SIZE / 4);
+                    }
+                    ctx.lineTo(TILE_SIZE / 2, TILE_SIZE / 2);
+                    ctx.closePath();
+                    ctx.fill();
+                    
+                    // Ojos (normales)
+                    this.drawEyes(false, bodyColor === '#FFFFFF');
+                }
+
+                ctx.restore();
+            }
+
+            // Función de ayuda para dibujar ojos (más limpios)
+            drawEyes(eatenMode, frightenedWhite) {
+                const eyeX = this.direction.dx * TILE_SIZE * 0.05;
+                const eyeY = this.direction.dy * TILE_SIZE * 0.05;
+                const pupilColor = eatenMode ? 'black' : 'blue';
+
+                // Parte blanca
+                ctx.fillStyle = frightenedWhite ? 'red' : 'white';
+                ctx.beginPath();
+                ctx.arc(-TILE_SIZE / 5, -TILE_SIZE / 5, TILE_SIZE / 6, 0, Math.PI * 2);
+                ctx.arc(TILE_SIZE / 5, -TILE_SIZE / 5, TILE_SIZE / 6, 0, Math.PI * 2);
+                ctx.fill();
+
+                // Parte negra (pupilas)
+                ctx.fillStyle = pupilColor;
+                ctx.beginPath();
+                ctx.arc(-TILE_SIZE / 5 + eyeX, -TILE_SIZE / 5 + eyeY, TILE_SIZE / 12, 0, Math.PI * 2);
+                ctx.arc(TILE_SIZE / 5 + eyeX, TILE_SIZE / 5 + eyeY, TILE_SIZE / 12, 0, Math.PI * 2);
+                ctx.fill();
+            }
+        }
+
+        // --- FUNCIONES DE PATHFINDING Y AI ---
+
+        // Distancia de Manhattan (utilizada en la lógica de Evasión/Caza)
+        function distance(p1, p2) {
+            return Math.abs(p1.x - p2.x) + Math.abs(p1.y - p2.y);
+        }
+
+        // Obtiene todas las direcciones válidas para moverse desde una celda
+        function getValidDirections(tile) {
+            const directions = [];
+            [{ dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 }].forEach(dir => {
+                const nextX = tile.x + dir.dx;
+                const nextY = tile.y + dir.dy;
+                if (pacman.isValidMove(nextX, nextY)) { // Usamos la validación de PacMan
+                    directions.push(dir);
+                }
+            });
+            return directions;
+        }
+        
+        // Obtiene las posibles celdas adyacentes (no muros)
+        function getPossibleDirections(tile) {
+            const directions = [];
+            [{ dx: 1, dy: 0 }, { dx: -1, dy: 0 }, { dx: 0, dy: 1 }, { dx: 0, dy: -1 }].forEach(dir => {
+                const nextX = tile.x + dir.dx;
+                const nextY = tile.y + dir.dy;
+                if (pacman.isValidMove(nextX, nextY)) {
+                    directions.push({ x: nextX, y: nextY });
+                }
+            });
+            return directions;
+        }
+
+        // Búsqueda en Amplitud (BFS) para el camino más corto
+        function bfs(start, end, currentDirection = {dx: 0, dy: 0}) {
+            if (start.x === end.x && start.y === end.y) return [start];
+
+            const queue = [{ x: start.x, y: start.y, path: [start] }];
+            const visited = new Set(`${start.x},${start.y}`);
+
+            while (queue.length > 0) {
+                const current = queue.shift();
+
+                if (current.x === end.x && current.y === end.y) {
+                    return current.path;
+                }
+
+                // Priorizar ir recto si es posible, y evitar dar la vuelta 180 grados
+                const possibleDirs = [{ dx: currentDirection.dx, dy: currentDirection.dy }] // Intentar ir recto
+                                    .concat([{ dx: 0, dy: 1 }, { dx: 0, dy: -1 }, { dx: 1, dy: 0 }, { dx: -1, dy: 0 }]) // Resto de direcciones
+                                    .filter(dir => !(dir.dx === -currentDirection.dx && dir.dy === -currentDirection.dy)); // Evitar 180
+
+                for (const dir of possibleDirs) {
+                    let nextX = current.x + dir.dx;
+                    let nextY = current.y + dir.dy;
+
+                    // Manejo de túnel (horizontal)
+                    if (nextX < 0) nextX = GRID_WIDTH - 1;
+                    if (nextX >= GRID_WIDTH) nextX = 0;
+                    
+                    if (nextY >= 0 && nextY < GRID_HEIGHT) {
+                        const tile = map[nextY][nextX];
+                        // Evita Muros (1) y la casa de los fantasmas (5) si no está en modo EATEN
+                        if (tile !== 1 && tile !== 5 && !visited.has(`${nextX},${nextY}`)) {
+                            visited.add(`${nextX},${nextY}`);
+                            queue.push({ x: nextX, y: nextY, path: current.path.concat({ x: nextX, y: nextY }) });
+                        }
+                    }
+                }
+            }
+            return null;
+        }
+
+        // Encuentra el camino más corto hacia el pellet/power pill más cercano
+        function findClosestPelletPath(startTile, type = 2) {
+            const pellets = getPelletLocations(type);
+            if (pellets.length === 0) return null;
+
+            let closestTile = null;
+            let minPathLength = Infinity;
+            let bestPath = null;
+
+            for (const pellet of pellets) {
+                const path = bfs(startTile, pellet);
+                if (path) {
+                    const pathLength = path.length;
+                    if (pathLength < minPathLength) {
+                        minPathLength = pathLength;
+                        bestPath = path;
+                        closestTile = pellet;
+                    }
+                }
+            }
+
+            if (closestTile) {
+                return { tile: closestTile, path: bestPath, pathLength: minPathLength };
+            }
+            return null;
+        }
+
+        // Obtiene las coordenadas de todos los pellets/píldoras del tipo especificado
+        function getPelletLocations(type) {
+            const locations = [];
+            for (let y = 0; y < GRID_HEIGHT; y++) {
+                for (let x = 0; x < GRID_WIDTH; x++) {
+                    if (map[y] && map[y][x] === type) {
+                        locations.push({ x, y });
+                    }
+                }
+            }
+            return locations;
+        }
+
+        // Encuentra el camino más corto hacia la entidad (fantasma) más cercana
+        function findClosestEntity(startTile, entities) {
+             if (entities.length === 0) return null;
+
+            let closest = null;
+            let minPathLength = Infinity;
+            let bestPath = null;
+
+            for (const entity of entities) {
+                const targetTile = { x: entity.gridX, y: entity.gridY };
+                const path = bfs(startTile, targetTile);
+
+                if (path) {
+                    const pathLength = path.length;
+                    if (pathLength < minPathLength) {
+                        minPathLength = pathLength;
+                        bestPath = path;
+                        closest = entity;
+                    }
+                }
+            }
+            if (closest) {
+                return { entity: closest, path: bestPath, pathLength: minPathLength };
+            }
+            return null;
+        }
+
+        // --- MANEJO DEL CICLO CHASE/SCATTER ---
+        function updateGhostMode() {
+            if (Date.now() > ghostModeTimer) {
+                currentModeIndex = (currentModeIndex + 1) % GHOST_MODE_TIMES.length;
+                const nextMode = GHOST_MODE_TIMES[currentModeIndex];
+                
+                ghostMode = nextMode.mode;
+                // Si la duración es Infinity, el timer no debe expirar
+                ghostModeTimer = nextMode.duration === Infinity ? Infinity : Date.now() + nextMode.duration;
+
+                // Aplicar el nuevo modo a los fantasmas que no están asustados o comidos
+                ghosts.forEach(g => {
+                    if (g.mode !== 'FRIGHTENED' && g.mode !== 'EATEN') {
+                        g.mode = ghostMode;
+                    }
+                });
+            }
+        }
+
+
+        // --- FUNCIONES DE CONTROL DE JUEGO ---
+
+        function startGame() {
+            if (gameState === 'PLAYING') return; // Evita reinicios accidentales
+            lives = 3;
+            score = 0;
+            initGame(true); // Reiniciar el mapa por completo
+            messageDisplay.textContent = 'Presiona PAUSAR si necesitas un descanso.';
+            pauseButton.textContent = 'Pausar';
+            if (animationFrameId) cancelAnimationFrame(animationFrameId);
+            gameLoop();
+        }
+
+        function togglePause() {
+            if (gameState === 'PLAYING') {
+                gameState = 'PAUSED';
+                messageDisplay.textContent = '¡Juego PAUSADO! Presiona CONTINUAR.';
+                pauseButton.textContent = 'Continuar';
+            } else if (gameState === 'PAUSED') {
+                gameState = 'PLAYING';
+                messageDisplay.textContent = '¡A Jugar!';
+                pauseButton.textContent = 'Pausar';
+            }
+        }
+
+        function initGame(resetScoreAndMap = true) {
+            // Reinicia el mapa si se completó un nivel o si es el inicio del juego
+            if (resetScoreAndMap) {
+                map = JSON.parse(JSON.stringify(MAP));
+                score = 0;
+            } 
+            
+            pelletsEaten = 0;
+            allPellets = 0;
+            // Contar pellets
+            for (let y = 0; y < GRID_HEIGHT; y++) {
+                for (let x = 0; x < GRID_WIDTH; x++) {
+                    if (map[y] && (map[y][x] === 2 || map[y][x] === 3)) {
+                        allPellets++;
+                    }
+                }
+            }
+
+            // Pac-Man: Posición inicial segura (3, 3)
+            pacman = new PacMan(3, 3);
+            pacman.nextDirection = { dx: 1, dy: 0 }; 
+
+            // Fantasmas: Posiciones iniciales y objetivos SCATTER (Esquinas)
+            // Posiciones iniciales ajustadas a la nueva casa de fantasmas (en la fila 25, 26, 27)
+            ghosts = [
+                // Blinky (Rojo): Esquina superior derecha
+                new Ghost(17, 26, GHOST_COLORS[0], GHOST_SPEED, 'Blinky', {x: GRID_WIDTH - 2, y: 1}),
+                // Pinky (Rosa): Esquina superior izquierda
+                new Ghost(16, 26, GHOST_COLORS[1], GHOST_SPEED, 'Pinky', {x: 1, y: 1}),
+                // Inky (Cyan): Esquina inferior derecha
+                new Ghost(18, 26, GHOST_COLORS[2], GHOST_SPEED, 'Inky', {x: GRID_WIDTH - 2, y: GRID_HEIGHT - 2}),
+                // Clyde (Naranja): Esquina inferior izquierda
+                new Ghost(17, 27, GHOST_COLORS[3], GHOST_SPEED, 'Clyde', {x: 1, y: GRID_HEIGHT - 2})
+            ];
+
+            frightenedTimer = 0;
+            ghostEatenBonus = 200;
+            
+            // Iniciar el ciclo de modos de fantasmas
+            currentModeIndex = 0; // Reiniciar al primer modo
+            ghostMode = GHOST_MODE_TIMES[0].mode; // SCATTER
+            ghostModeTimer = Date.now() + GHOST_MODE_TIMES[0].duration;
+            
+            gameState = 'READY';
+            messageDisplay.textContent = '¡LISTO! Comienza en 3 segundos.';
+            setTimeout(() => { gameState = 'PLAYING'; messageDisplay.textContent = '¡A Jugar!'; }, 3000);
+        }
+
+        function resetEntities() {
+            // Reinicia Pac-Man
+            pacman.gridX = 3;
+            pacman.gridY = 3;
+            pacman.x = pacman.gridX * TILE_SIZE + TILE_SIZE / 2;
+            pacman.y = pacman.gridY * TILE_SIZE + TILE_SIZE / 2;
+            pacman.direction = { dx: 0, dy: 0 };
+            pacman.nextDirection = { dx: 1, dy: 0 };
+            pacman.aiMode = 'Esperando';
+
+            // Reinicia Fantasmas
+            ghosts.forEach(g => {
+                // Solo reinicia los fantasmas originales
+                if (['Blinky', 'Pinky', 'Inky', 'Clyde'].includes(g.name)) {
+                     g.reset();
+                } else {
+                     // Los fantasmas de donación son eliminados
+                     ghosts = ghosts.filter(g => ['Blinky', 'Pinky', 'Inky', 'Clyde'].includes(g.name));
+                }
+            });
+
+            frightenedTimer = 0;
+            ghostEatenBonus = 200;
+            
+            // Reiniciar el timer del modo de fantasmas al modo global actual
+            ghosts.forEach(g => {
+                if (g.mode !== 'EATEN') {
+                    g.mode = ghostMode;
+                }
+            });
+
+            gameState = 'READY';
+            messageDisplay.textContent = '¡LISTO! Continúa en 3 segundos.';
+            setTimeout(() => { gameState = 'PLAYING'; messageDisplay.textContent = '¡A Jugar!'; }, 3000);
+        }
+
+        function loseLife() {
+            lives--;
+            if (score > highScore) {
+                highScore = score;
+            }
+            if (lives <= 0) {
+                gameState = 'GAME_OVER';
+                messageDisplay.textContent = `¡FIN DEL JUEGO! Puntuación Final: ${score}.`;
+            } else {
+                alertCustom("¡Pac-Man fue atrapado!", 1000, '#FF0000');
+                resetEntities();
+            }
+        }
+
+        // --- NUEVA FUNCIÓN PARA GESTIONAR DONACIONES DE TIKTOK/STREAM ---
+        /**
+         * Simula el spawneo de un fantasma activado por una donación/regalo.
+         * Esta función debe ser llamada por tu sistema de WebSockets/API de TikTok.
+         * Ej. en la consola del navegador: spawnDonationGhost('TuNombre', 'Rosa');
+         * * @param {string} userName - Nombre del usuario que activó el evento.
+         * @param {string} giftName - Nombre del regalo (opcional, para lógica extra).
+         */
+        window.spawnDonationGhost = function(userName, giftName = 'Regalo Sorpresa') {
+            if (gameState !== 'PLAYING' && gameState !== 'READY') {
+                alertCustom(`[${userName}] donó, pero el juego no está activo.`, 2000, '#AAAAAA');
+                return;
+            }
+            
+            // Posición de spawneo dentro de la casa de fantasmas (un poco adentro)
+            const spawnX = HOUSE_TARGET.x; // 17
+            const spawnY = HOUSE_TARGET.y + 3; // 27 (Cerca de Clyde)
+
+            // Colores alternativos para diferenciar los fantasmas de donación
+            const availableColors = ['#FF69B4', '#90EE90', '#ADD8E6', '#FFA07A']; // Rosa, Verde, Cyan claro, Salmón
+            const randomColor = availableColors[ghosts.length % availableColors.length]; // Cicla colores
+
+            const nameForGhost = userName.length > 10 ? userName.substring(0, 10) + '...' : userName;
+            
+            // Crear el nuevo fantasma (1.2 veces más rápido que un fantasma normal)
+            const newGhost = new Ghost(
+                spawnX, 
+                spawnY, 
+                randomColor, 
+                GHOST_SPEED * 1.2, // Fantasma ligeramente más rápido
+                nameForGhost, // Usar el nombre del donador
+                { x: 1, y: GRID_HEIGHT - 2 } // Objetivo de Scatter: Esquina inferior izquierda
+            );
+            
+            // El fantasma comienza en modo CHASE inmediatamente
+            newGhost.mode = 'CHASE'; 
+            newGhost.initialSpeed = GHOST_SPEED * 1.2; // Guardar la velocidad inicial
+            newGhost.isEdible = false;
+
+            // Añadir el nuevo fantasma a la lista global
+            ghosts.push(newGhost);
+
+            // Notificación en pantalla
+            alertCustom(`¡Fantasma de ${nameForGhost} ha SPAWNEADO! (${giftName})`, 3000, randomColor);
+
+            // Log en consola para depuración
+            console.log(`Fantasma de donación creado: ${nameForGhost}`);
+        };
+        // -----------------------------------------------------------------
+
+
+        // --- FUNCIONES DE DIBUJO ---
+
+        function drawMaze() {
+            ctx.strokeStyle = WALL_COLOR;
+            ctx.lineWidth = 3; // Grosor de las líneas de la pared
+
+            for (let y = 0; y < GRID_HEIGHT; y++) {
+                for (let x = 0; x < GRID_WIDTH; x++) {
+                    const type = map[y][x];
+                    const cx = x * TILE_SIZE + TILE_SIZE / 2;
+                    const cy = y * TILE_SIZE + TILE_SIZE / 2;
+
+                    // Dibujar Pellets y Power Pills
+                    if (type === 2) {
+                        ctx.fillStyle = PELLET_COLOR;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, TILE_SIZE / 8, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else if (type === 3) {
+                        const radius = TILE_SIZE / 4 + Math.sin(Date.now() * 0.005) * TILE_SIZE / 16;
+                        ctx.fillStyle = POWER_COLOR;
+                        ctx.beginPath();
+                        ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+                        ctx.fill();
+                    } else if (type === 4) {
+                        // Entrada de Casa de Fantasmas (Barra)
+                        ctx.strokeStyle = '#FFB8FF';
+                        ctx.lineWidth = 2;
+                        ctx.beginPath();
+                        ctx.moveTo(x * TILE_SIZE, cy);
+                        ctx.lineTo((x + 1) * TILE_SIZE, cy);
+                        ctx.stroke();
+                        ctx.strokeStyle = WALL_COLOR; // Restablecer color de muro
+                    }
+
+                    // Dibujar paredes como líneas conectadas
+                    if (type === 1) {
+                        // Comprobar vecinos para dibujar líneas
+                        const neighbors = {
+                            up: (y > 0 && map[y - 1][x] === 1),
+                            down: (y < GRID_HEIGHT - 1 && map[y + 1][x] === 1),
+                            left: (x > 0 && map[y][x - 1] === 1),
+                            right: (x < GRID_WIDTH - 1 && map[y][x + 1] === 1)
+                        };
+
+                        ctx.beginPath();
+                        // Dibuja la pared superior
+                        if (!neighbors.up) {
+                            ctx.moveTo(x * TILE_SIZE, y * TILE_SIZE);
+                            ctx.lineTo((x + 1) * TILE_SIZE, y * TILE_SIZE);
+                        }
+                        // Dibuja la pared inferior
+                        if (!neighbors.down) {
+                            ctx.moveTo(x * TILE_SIZE, (y + 1) * TILE_SIZE);
+                            ctx.lineTo((x + 1) * TILE_SIZE, (y + 1) * TILE_SIZE);
+                        }
+                        // Dibuja la pared izquierda
+                        if (!neighbors.left) {
+                            ctx.moveTo(x * TILE_SIZE, y * TILE_SIZE);
+                            ctx.lineTo(x * TILE_SIZE, (y + 1) * TILE_SIZE);
+                        }
+                        // Dibuja la pared derecha
+                        if (!neighbors.right) {
+                            ctx.moveTo((x + 1) * TILE_SIZE, y * TILE_SIZE);
+                            ctx.lineTo((x + 1) * TILE_SIZE, (y + 1) * TILE_SIZE);
+                        }
+                        ctx.stroke();
+                        
+                        // NOTA: Para replicar el estilo de Pac-Man clásico, solo se dibujan las "aberturas"
+                        // El llenado interior se deja en negro.
+                    }
+                }
+            }
+        }
+
+        function drawUI() {
+            // Puntuación
+            scoreDisplay.textContent = score.toString().padStart(5, '0');
+            highScoreDisplay.textContent = highScore.toString().padStart(5, '0');
+
+            // Vidas (Iconos de Pac-Man)
+            livesDisplay.innerHTML = '';
+            for (let i = 0; i < lives; i++) {
+                const lifeIcon = document.createElement('div');
+                lifeIcon.className = 'pacman-life-icon';
+                livesDisplay.appendChild(lifeIcon);
+            }
+
+            // Modo IA de Pac-Man
+            aiModeDisplay.textContent = `Modo Pac-Man: ${pacman.aiMode}`;
+            aiModeDisplay.className = 'ai-mode-status';
+            if (pacman.aiMode.startsWith('¡HUYENDO!')) {
+                 aiModeDisplay.classList.remove('bg-green-900', 'bg-gray-700');
+                 aiModeDisplay.classList.add('bg-red-700', 'text-yellow-300');
+            } else if (pacman.aiMode.startsWith('BÚSQUEDA') || pacman.aiMode.startsWith('CAZA')) {
+                 aiModeDisplay.classList.remove('bg-red-700', 'bg-gray-700');
+                 aiModeDisplay.classList.add('bg-green-900', 'text-green-300');
+            } else {
+                 aiModeDisplay.classList.remove('bg-red-700', 'bg-green-900');
+                 aiModeDisplay.classList.add('bg-gray-700', 'text-gray-300');
+            }
+            
+            // Modo Global de Fantasmas
+            const remainingTime = GHOST_MODE_TIMES[currentModeIndex].duration === Infinity ? '∞' : Math.max(0, Math.floor((ghostModeTimer - Date.now()) / 1000)) + 's';
+            ghostModeDisplay.textContent = `Fantasmas: ${ghostMode.toUpperCase()} (Restan: ${remainingTime}) (Total: ${ghosts.length})`;
+            ghostModeDisplay.className = 'ai-mode-status';
+            if (ghostMode === 'CHASE') {
+                 ghostModeDisplay.classList.remove('bg-purple-900', 'bg-gray-700');
+                 ghostModeDisplay.classList.add('bg-red-900', 'text-red-300');
+            } else if (ghostMode === 'SCATTER') {
+                 ghostModeDisplay.classList.remove('bg-red-900', 'bg-gray-700');
+                 ghostModeDisplay.classList.add('bg-purple-900', 'text-purple-300');
+            } else {
+                 ghostModeDisplay.classList.remove('bg-red-900', 'bg-purple-900');
+                 ghostModeDisplay.classList.add('bg-gray-700', 'text-gray-300');
+            }
+        }
+
+        function drawReadyText() {
+            ctx.textAlign = 'center';
+            if (gameState === 'READY') {
+                ctx.fillStyle = '#FFFF00';
+                ctx.font = '16px "Press Start 2P"';
+                ctx.fillText('¡LISTO!', canvas.width / 2, canvas.height / 2 + TILE_SIZE * 2);
+            } else if (gameState === 'GAME_OVER') {
+                 ctx.fillStyle = '#FF0000';
+                 ctx.font = '24px "Press Start 2P"';
+                 ctx.fillText('FIN DEL JUEGO', canvas.width / 2, canvas.height / 2);
+            }
+        }
+
+        // --- BUCLE PRINCIPAL DEL JUEGO ---
+        let lastTime = 0;
+        function gameLoop(currentTime) {
+            animationFrameId = requestAnimationFrame(gameLoop);
+
+            // Control de FPS para mantener la coherencia del juego
+            const deltaTime = currentTime - lastTime;
+            lastTime = currentTime;
+
+            // 1. Limpiar Canvas
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+            // 2. Dibujar Laberinto y Puntos
+            drawMaze();
+
+            // 3. Actualizar y Dibujar (Solo si está JUGANDO)
+            if (gameState === 'PLAYING') {
+                updateGhostMode();
+                
+                pacman.update();
+                ghosts.forEach(g => g.update());
+
+                // 4. Comprobar Colisiones Pac-Man/Fantasma
+                ghosts.forEach(g => {
+                    // Colisión con la baldosa actual (y fantasma fuera de la casa)
+                    if (pacman.gridX === g.gridX && pacman.gridY === g.gridY) {
+                        if (g.mode === 'EATEN') return; // Fantasma ya comido
+
+                        if (g.mode === 'FRIGHTENED') {
+                            // Pac-Man se come al fantasma
+                            g.mode = 'EATEN';
+                            score += ghostEatenBonus;
+                            alertCustom(`¡Fantasma Comido! +${ghostEatenBonus} puntos.`, 1500, '#00FF00');
+                            ghostEatenBonus *= 2; // Incrementar el bono (200, 400, 800, 1600)
+                        } else {
+                            // Fantasma se come a Pac-Man (CHASE/SCATTER)
+                            loseLife();
+                        }
+                    }
+                });
+            }
+
+            // 5. Dibujar Entidades
+            ghosts.forEach(g => g.draw());
+            pacman.draw();
+
+            // 6. Dibujar UI/Estado
+            drawUI();
+            drawReadyText();
+
+            // Si el juego se detiene, cancelar el bucle para ahorrar recursos
+            if (gameState === 'STOPPED' || gameState === 'GAME_OVER') {
+                 cancelAnimationFrame(animationFrameId);
+            }
+        }
+
+        // --- UTILIDAD DE MENSAJES (Sustituto de alert()) ---
+        function alertCustom(message, duration = 3000, color = '#FFCC00') {
+            const originalText = messageDisplay.textContent;
+            const originalColor = messageDisplay.style.color;
+
+            messageDisplay.textContent = message;
+            messageDisplay.style.color = color;
+
+            setTimeout(() => {
+                if (gameState !== 'GAME_OVER' && gameState !== 'STOPPED') {
+                    // Restaurar el mensaje de juego si no terminó
+                    messageDisplay.textContent = '¡A Jugar!';
+                    messageDisplay.style.color = '#00FF00';
+                }
+            }, duration);
+        }
+
+        // Inicia el bucle de animación al cargar la ventana
+        window.onload = function() {
+            // Establece el ancho máximo del contenedor para centrar el juego en pantallas grandes
+            const container = document.getElementById('game-screen-container');
+            container.style.maxWidth = `${GRID_WIDTH * TILE_SIZE + 16}px`;
+
+            // Inicializamos el juego en estado STOPPED para solo mostrar la UI
+            initGame(true);
+            gameState = 'STOPPED';
+            drawUI();
+            drawMaze();
+            // Iniciamos el loop de dibujo (en estado STOPPED) para que los elementos se vean inmediatamente
+            gameLoop(0); 
+        };
+
+    </script>
+</body>
+</html>
